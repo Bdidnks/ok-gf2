@@ -10,6 +10,7 @@ on:
 jobs:
 
   mirrorchyan:
+    if: github.repository == 'AliceJump/ok-gf2'
     runs-on: macos-latest
     steps:
       - uses: MirrorChyan/uploading-action@v1

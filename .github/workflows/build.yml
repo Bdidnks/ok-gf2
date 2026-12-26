@@ -86,7 +86,7 @@ jobs:
         run: |
           pip install uv==0.12.5
           uv venv .venv
-          uv pip install --python .venv --no-deps ok-script==2.0.5 pyappify==1.0.13
+          uv pip install --python .venv --no-deps ok-script==3.0.19 pyappify==1.0.23
 
       - name: inline_ok_requirements
         env:
@@ -169,7 +169,7 @@ jobs:
         run: |
           pip install uv==0.12.5
           uv venv .venv
-          uv pip install --python .venv --no-deps ok-script==2.0.5 pyappify==1.0.13
+          uv pip install --python .venv --no-deps ok-script==3.0.19 pyappify==1.0.23
 
       - name: inline_ok_requirements
         env:
@@ -257,7 +257,7 @@ jobs:
         run: |
           pip install uv==0.12.5
           uv venv .venv
-          uv pip install --python .venv --no-deps ok-script==2.0.5 pyappify==1.0.13
+          uv pip install --python .venv --no-deps ok-script==3.0.19 pyappify==1.0.23
 
       - name: inline_ok_requirements
         env:
@@ -337,6 +337,7 @@ jobs:
             ### 如果无法下载可以使用, 其他下载源 / Alternative download sources
               * [Mirror酱下载渠道](https://mirrorchyan.com/zh/projects?rid=okgf&source=ok-gf-release), 国内网页直链, 下载需要购买CD-KEY, 已有Mirror酱CD-KEY可免费下载 / Mainland China direct link, requires CD-KEY (free for existing Mirror users)
               * [夸克网盘](https://pan.quark.cn/s/a1052cec4d13), 免费 / Free
+          fail_on_unmatched_files: true
           files: pyappify_dist/**
 
   trigger_mirrorchyan:

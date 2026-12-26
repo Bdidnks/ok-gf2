@@ -4,7 +4,16 @@ on:
   schedule:
     # 每日北京时间 0:00（= UTC 16:00，GitHub Actions 的 cron 使用 UTC）
     - cron: "0 16 * * *"
+  workflow_run:
+    workflows: ["Sync upstream into personal fork"]
+    types: [completed]
+    branches: [master]
   workflow_dispatch:
+    inputs:
+      force:
+        description: Release the current master even without deploy changes
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,16 +21,17 @@ permissions:
 
 concurrency:
   group: auto-release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   release:
-    if: ${{ github.repository_owner == 'AliceJump' }}
+    if: ${{ github.repository == 'Bdidnks/ok-gf2' && github.ref == 'refs/heads/master' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: master
           fetch-depth: 0
 
       - name: Check release-relevant changes since last tag
@@ -30,7 +40,7 @@ jobs:
           set -euo pipefail
 
           mapfile -t paths < deploy.txt
-          watched=()
+          watched=(deploy.txt)
           for line in "${paths[@]}"; do
             line=${line%$'\r'}
             [ -z "$line" ] && continue
@@ -63,6 +73,9 @@ jobs:
             latest_commit=$(git log --topo-order --format=%H "$last_tag"..HEAD -- "${watched[@]}" | head -n 1 || true)
           fi
 
+          if [ "${{ inputs.force }}" = "true" ]; then
+            latest_commit=$(git rev-parse HEAD)
+          fi
           if [ -z "$latest_commit" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "latest_commit=" >> "$GITHUB_OUTPUT"
@@ -106,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           next="${{ steps.version.outputs.next }}"
-          target="${{ steps.check.outputs.latest_commit }}"
+          target=$(git rev-parse HEAD)
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git tag -a "$next" "$target" -m "$next"
