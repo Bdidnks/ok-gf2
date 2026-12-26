@@ -9,6 +9,10 @@ on:
       - auto-release
   workflow_dispatch:
 
+concurrency:
+  group: build-${{ github.event.client_payload.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: windows-latest
@@ -50,6 +54,9 @@ jobs:
             $raw = $env:REF_NAME
           }
           $raw = $raw -replace "[\r\n]", ""
+          if ("${{ github.repository }}" -eq "Bdidnks/ok-gf2" -and $raw -notmatch '^v\d+\.\d+\.\d+\.\d+$') {
+            throw "Bdidnks/ok-gf2 only allows 4-segment release tags (vMAJOR.MINOR.PATCH.REV), got: $raw"
+          }
           "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $safe = $raw -replace '[/\\:<>*?"|]', '-'
           "safe_tag=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -149,6 +156,9 @@ jobs:
             $raw = $env:REF_NAME
           }
           $raw = $raw -replace "[\r\n]", ""
+          if ("${{ github.repository }}" -eq "Bdidnks/ok-gf2" -and $raw -notmatch '^v\d+\.\d+\.\d+\.\d+$') {
+            throw "Bdidnks/ok-gf2 only allows 4-segment release tags (vMAJOR.MINOR.PATCH.REV), got: $raw"
+          }
           "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $safe = $raw -replace '[/\\:<>*?"|]', '-'
           "safe_tag=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -237,6 +247,9 @@ jobs:
             $raw = $env:REF_NAME
           }
           $raw = $raw -replace "[\r\n]", ""
+          if ("${{ github.repository }}" -eq "Bdidnks/ok-gf2" -and $raw -notmatch '^v\d+\.\d+\.\d+\.\d+$') {
+            throw "Bdidnks/ok-gf2 only allows 4-segment release tags (vMAJOR.MINOR.PATCH.REV), got: $raw"
+          }
           "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $safe = $raw -replace '[/\\:<>*?"|]', '-'
           "safe_tag=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -311,6 +324,9 @@ jobs:
             $raw = $env:REF_NAME
           }
           $raw = $raw -replace "[\r\n]", ""
+          if ("${{ github.repository }}" -eq "Bdidnks/ok-gf2" -and $raw -notmatch '^v\d+\.\d+\.\d+\.\d+$') {
+            throw "Bdidnks/ok-gf2 only allows 4-segment release tags (vMAJOR.MINOR.PATCH.REV), got: $raw"
+          }
           "tag=$raw" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $safe = $raw -replace '[/\\:<>*?"|]', '-'
           "safe_tag=$safe" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

@@ -50,6 +50,15 @@ jobs:
           echo "last_tag=${last_tag:-<none>}"
           echo "last_tag=$last_tag" >> "$GITHUB_OUTPUT"
 
+          # 防重复触发：如果当前 HEAD 已存在四段个人发布标签，且未强制发版，则跳过。
+          existing_head_tag=$(git tag --points-at HEAD -l 'v[0-9]*.[0-9]*.[0-9]*.[0-9]*' | sort -V | tail -n 1 || true)
+          if [ -n "$existing_head_tag" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "latest_commit=" >> "$GITHUB_OUTPUT"
+            echo "HEAD is already tagged with $existing_head_tag; skip duplicate release"
+            exit 0
+          fi
+
           if [ "${#watched[@]}" -eq 0 ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "latest_commit=" >> "$GITHUB_OUTPUT"
@@ -91,34 +100,31 @@ jobs:
         if: steps.check.outputs.changed == 'true'
         run: |
           set -euo pipefail
-          last_tag="${{ steps.check.outputs.last_tag }}"
-          if [ -z "$last_tag" ]; then
-            next="v0.0.1"
-          else
-            version="${last_tag#v}"
-            if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-              major="${BASH_REMATCH[1]}"
-              minor="${BASH_REMATCH[2]}"
-              patch="${BASH_REMATCH[3]}"
-            else
-              echo "invalid last_tag format: $last_tag" >&2
-              exit 1
-            fi
-            if [ "$patch" -ge 99 ]; then
-              patch=0
-              minor=$((minor + 1))
-            else
-              patch=$((patch + 1))
-            fi
-            next="v${major}.${minor}.${patch}"
+          next=$(python3 scripts/release/auto_release.py --next-only)
+          if [[ ! "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "invalid four-segment version generated: $next" >&2
+            exit 1
           fi
           echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "Computed next fork version: $next"
 
       - name: Create and push version tag
         if: steps.check.outputs.changed == 'true'
         run: |
           set -euo pipefail
           next="${{ steps.version.outputs.next }}"
+          if [[ ! "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "refusing to tag non-four-segment version: $next" >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            echo "tag $next already exists locally; aborting duplicate release" >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$next" >/dev/null 2>&1; then
+            echo "tag $next already exists on origin; aborting duplicate release" >&2
+            exit 1
+          fi
           target=$(git rev-parse HEAD)
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

@@ -1,239 +1,156 @@
 #!/usr/bin/env python3
 """
-自动发布新版本脚本
+Personal fork four-segment version release script (vMAJOR.MINOR.PATCH.REV).
 
-功能：
-1. 读取所有 git tag，提取符合 vx.x.x 格式的版本号
-2. 找到最大版本号并自动递增（规则：前两位最大10，最后一位最大100）
-3. 创建新 tag 并推送到远程仓库
+Policy:
+- Base version is the maximum 3-segment (MAJOR.MINOR.PATCH) version across
+  upstream (AliceJump/ok-gf2, read-only) and local fork tags.
+- On the same base, increment the 4th segment (REV).
+- On a new base (no vMAJOR.MINOR.PATCH.REV tags yet), start at .1.
+- Never emit or push a 3-segment tag.
 
-使用方法：
-    python scripts/release/auto_release.py              # 自动递增并发布
-    python scripts/release/auto_release.py --dry-run    # 仅显示将要创建的版本号，不实际操作
+Usage:
+    python scripts/release/auto_release.py --next-only   # Print next vX.Y.Z.R tag
+    python scripts/release/auto_release.py --dry-run     # Show planned actions only
+    python scripts/release/auto_release.py               # Interactive create & push tag
 """
 
 import re
 import subprocess
 import sys
 
+UPSTREAM_URL = "https://github.com/AliceJump/ok-gf2.git"
+TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?$", re.IGNORECASE)
+FORK_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+\.\d+$")
 
-class VersionManager:
-    """版本管理器"""
 
-    # 版本号限制
-    MAX_MAJOR = 10
-    MAX_MINOR = 10
-    MAX_PATCH = 100
-
-    def __init__(self):
-        self.current_version = None
-        self.next_version = None
-
-    def get_all_tags(self) -> list[str]:
-        """获取所有 git tag"""
-        try:
-            result = subprocess.run(["git", "tag", "-l"], capture_output=True, text=True, check=True)
-            tags = [tag.strip() for tag in result.stdout.split("\n") if tag.strip()]
-            print(f"✓ 找到 {len(tags)} 个标签")
-            return tags
-        except subprocess.CalledProcessError as e:
-            print(f"✗ 获取标签失败: {e}")
-            return []
-
-    def parse_version(self, tag: str) -> tuple[int, int, int] | None:
-        """解析版本号（大小写不敏感）
-
-        Args:
-            tag: 标签名称，如 "v1.2.3" 或 "V1.2.3"
-
-        Returns:
-            (major, minor, patch) 或 None（如果解析失败）
-        """
-        match = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", tag, re.IGNORECASE)
-        if match:
-            major, minor, patch = map(int, match.groups())
-            if 0 <= major <= self.MAX_MAJOR and 0 <= minor <= self.MAX_MINOR and 0 <= patch <= self.MAX_PATCH:
-                return (major, minor, patch)
+def parse_version_tag(tag: str) -> tuple[tuple[int, int, int], int | None] | None:
+    """Return ((major, minor, patch), rev_or_none) if tag matches vX.Y.Z or vX.Y.Z.R."""
+    match = TAG_RE.match(tag.strip())
+    if not match:
         return None
-
-    def find_max_version(self, tags: list[str]) -> tuple[int, int, int] | None:
-        """找到最大版本号"""
-        versions = []
-        for tag in tags:
-            version = self.parse_version(tag)
-            if version:
-                versions.append(version)
-
-        if not versions:
-            print("⚠ 未找到有效的版本标签")
-            return None
-
-        max_version = max(versions)
-        print(f"✓ 当前最大版本: v{max_version[0]}.{max_version[1]}.{max_version[2]}")
-        return max_version
-
-    def increment_version(self, version: tuple[int, int, int]) -> tuple[int, int, int] | None:
-        """递增版本号
-
-        规则：
-        1. 优先递增 patch（最后一位）
-        2. 如果 patch 达到最大值，递增 minor 并重置 patch 为 0
-        3. 如果 minor 达到最大值，递增 major 并重置 minor 和 patch 为 0
-        4. 如果 major 达到最大值，返回 None 表示无法递增
-        """
-        major, minor, patch = version
-
-        if patch < self.MAX_PATCH:
-            return (major, minor, patch + 1)
-
-        if minor < self.MAX_MINOR:
-            return (major, minor + 1, 0)
-
-        if major < self.MAX_MAJOR:
-            return (major + 1, 0, 0)
-
-        print(f"✗ 版本号已达到最大值 v{self.MAX_MAJOR}.{self.MAX_MINOR}.{self.MAX_PATCH}")
-        return None
-
-    def format_version(self, version: tuple[int, int, int]) -> str:
-        """格式化版本号为标签字符串"""
-        return f"v{version[0]}.{version[1]}.{version[2]}"
-
-    def check_git_status(self) -> bool:
-        """检查 git 状态，确保工作区干净"""
-        try:
-            result = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
-            if result.stdout.strip():
-                print("⚠ 警告：工作区有未提交的更改")
-                print(result.stdout)
-                response = input("是否继续？(y/N): ").strip().lower()
-                return response == "y"
-            return True
-        except subprocess.CalledProcessError as e:
-            print(f"✗ 检查 git 状态失败: {e}")
-            return False
-
-    def get_latest_commit_message(self) -> str:
-        """获取最新 commit 的提交信息"""
-        try:
-            result = subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True, check=True)
-            message = result.stdout.strip()
-            return message if message else "Release"
-        except Exception:
-            return "Release"
-
-    def create_tag(self, tag: str, message: str = None) -> bool:
-        """创建 git tag"""
-        try:
-            if not message:
-                message = self.get_latest_commit_message()
-
-            cmd = ["git", "tag", "-a", tag, "-m", message]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode != 0:
-                error_msg = result.stderr.strip() if result.stderr else "未知错误"
-                print(f"✗ 创建标签失败: {error_msg}")
-                return False
-
-            print(f"✓ 成功创建标签: {tag}")
-            return True
-        except Exception as e:
-            print(f"✗ 创建标签异常: {e}")
-            return False
-
-    def push_tag(self, tag: str) -> bool:
-        """推送 tag 到远程仓库"""
-        try:
-            result = subprocess.run(["git", "push", "origin", tag], capture_output=True, text=True)
-            if result.returncode != 0:
-                error_msg = result.stderr.strip() if result.stderr else "未知错误"
-                print(f"✗ 推送标签失败: {error_msg}")
-                return False
-
-            print(f"✓ 成功推送标签到远程: {tag}")
-            return True
-        except Exception as e:
-            print(f"✗ 推送标签异常: {e}")
-            return False
-
-    def run(self, dry_run: bool = False) -> bool:
-        """执行自动发布流程"""
-        print("=" * 60)
-        print("自动版本发布脚本")
-        print("=" * 60)
-
-        tags = self.get_all_tags()
-        max_version = self.find_max_version(tags)
-        if max_version is None:
-            max_version = (0, 0, 0)
-            print("✓ 初始化版本号: v0.0.1")
-
-        self.current_version = max_version
-
-        next_version = self.increment_version(max_version)
-        if next_version is None:
-            return False
-
-        self.next_version = next_version
-        next_tag = self.format_version(next_version)
-
-        print()
-        print(f"📦 新版本: {next_tag}")
-        print()
-
-        if dry_run:
-            print("🔍 演习模式：以下是将要执行的操作")
-            print(f"  1. 创建标签: {next_tag}")
-            print(f"  2. 推送到远程: git push origin {next_tag}")
-            return True
-
-        if not self.check_git_status():
-            return False
-
-        print(f"即将创建并推送标签: {next_tag}")
-        response = input("确认继续？(Y/n): ").strip().lower()
-        if response == "n":
-            print("✗ 操作已取消")
-            return False
-
-        print()
-        print("⟳ 正在推送最新commit到远程...")
-        try:
-            result = subprocess.run(["git", "push"], capture_output=True, text=True, check=True)
-            print("✓ 成功推送最新commit")
-        except subprocess.CalledProcessError as e:
-            print(f"✗ 推送commit失败: {e.stderr if e.stderr else '未知错误'}")
-            return False
-        except Exception as e:
-            print(f"✗ 推送commit异常: {e}")
-            return False
-
-        if not self.create_tag(next_tag):
-            return False
-
-        if not self.push_tag(next_tag):
-            print("⚠ 标签已创建但推送失败，可手动执行：")
-            print(f"   git push origin {next_tag}")
-            return False
-
-        print()
-        print("=" * 60)
-        print(f"✓ 发布成功！新版本: {next_tag}")
-        print("=" * 60)
-        return True
+    major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    rev = int(match.group(4)) if match.group(4) is not None else None
+    return (major, minor, patch), rev
 
 
-def main():
-    dry_run = "--dry-run" in sys.argv or "-d" in sys.argv
+def get_local_tags() -> list[str]:
+    result = subprocess.run(["git", "tag", "-l"], capture_output=True, text=True, check=True)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
+
+def get_upstream_tags(url: str = UPSTREAM_URL) -> list[str]:
+    """Read upstream tags without modifying any remote or local refs."""
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "--tags", "--refs", url],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+    except Exception:
+        return []
+    tags: list[str] = []
+    for line in result.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 2 and parts[1].startswith("refs/tags/"):
+            tags.append(parts[1][len("refs/tags/") :])
+    return tags
+
+
+def compute_next_fork_version(local_tags: list[str], upstream_tags: list[str] | None = None) -> str:
+    """Compute next 4-segment tag vMAJOR.MINOR.PATCH.REV."""
+    upstream_tags = upstream_tags or []
+
+    bases: list[tuple[int, int, int]] = []
+    revs_by_base: dict[tuple[int, int, int], list[int]] = {}
+
+    for tag in upstream_tags:
+        parsed = parse_version_tag(tag)
+        if parsed is None:
+            continue
+        base, rev = parsed
+        if rev is None:
+            bases.append(base)
+
+    for tag in local_tags:
+        parsed = parse_version_tag(tag)
+        if parsed is None:
+            continue
+        base, rev = parsed
+        bases.append(base)
+        if rev is not None:
+            revs_by_base.setdefault(base, []).append(rev)
+
+    if not bases:
+        return "v0.0.1.1"
+
+    max_base = max(bases)
+    existing_revs = revs_by_base.get(max_base, [])
+    next_rev = (max(existing_revs) + 1) if existing_revs else 1
+    next_tag = f"v{max_base[0]}.{max_base[1]}.{max_base[2]}.{next_rev}"
+
+    if not FORK_TAG_RE.match(next_tag):
+        raise ValueError(f"Generated invalid fork tag: {next_tag}")
+    return next_tag
+
+
+def tag_exists_locally(tag: str) -> bool:
+    result = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], capture_output=True)
+    return result.returncode == 0
+
+
+def main() -> int:
     if "--help" in sys.argv or "-h" in sys.argv:
         print(__doc__)
         return 0
 
-    manager = VersionManager()
-    success = manager.run(dry_run=dry_run)
+    next_only = "--next-only" in sys.argv
+    dry_run = "--dry-run" in sys.argv or "-d" in sys.argv
+    no_upstream = "--no-upstream" in sys.argv
 
-    return 0 if success else 1
+    local_tags = get_local_tags()
+    upstream_tags = [] if no_upstream else get_upstream_tags()
+    next_tag = compute_next_fork_version(local_tags, upstream_tags)
+
+    if next_only:
+        print(next_tag)
+        return 0
+
+    print("=" * 60)
+    print("Personal fork 4-segment release tool")
+    print("=" * 60)
+    print(f"Local tags count: {len(local_tags)}")
+    print(f"Upstream tags fetched: {len(upstream_tags)}")
+    print(f"Next version: {next_tag}")
+
+    if dry_run:
+        print("Dry-run mode:")
+        print(f"  git tag -a {next_tag} -m <commit-message>")
+        print(f"  git push origin {next_tag}")
+        return 0
+
+    if tag_exists_locally(next_tag):
+        print(f"Tag already exists locally: {next_tag}", file=sys.stderr)
+        return 1
+
+    status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
+    if status.stdout.strip():
+        print("Working tree has uncommitted changes:")
+        print(status.stdout)
+        if input("Continue? (y/N): ").strip().lower() != "y":
+            return 1
+
+    if input(f"Create and push tag {next_tag}? (Y/n): ").strip().lower() == "n":
+        return 1
+
+    subprocess.run(["git", "push"], check=True)
+    msg = subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "tag", "-a", next_tag, "-m", msg or next_tag], check=True)
+    subprocess.run(["git", "push", "origin", next_tag], check=True)
+    print(f"Released {next_tag}")
+    return 0
 
 
 if __name__ == "__main__":
